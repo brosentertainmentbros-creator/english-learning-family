@@ -115,3 +115,20 @@ begin
 end $$;
 revoke execute on function public.vn_today(),public.is_admin(),public.start_task(int,text),public.submit_task(uuid,jsonb),public.learning_history(),public.admin_report(date) from public,anon;
 grant execute on function public.is_admin(),public.start_task(int,text),public.submit_task(uuid,jsonb),public.learning_history(),public.admin_report(date) to authenticated;
+
+revoke all on public.profiles from anon;
+create schema if not exists english_private;
+revoke all on schema english_private from public, anon;
+grant usage on schema english_private to authenticated;
+alter function public.is_admin() set schema english_private;
+alter function public.start_task(int,text) set schema english_private;
+alter function public.submit_task(uuid,jsonb) set schema english_private;
+alter function public.learning_history() set schema english_private;
+alter function public.admin_report(date) set schema english_private;
+create function public.is_admin() returns boolean language sql stable security invoker set search_path='' as $$ select english_private.is_admin() $$;
+create function public.start_task(p_grade int default null,p_topic text default null) returns jsonb language sql security invoker set search_path='' as $$ select english_private.start_task(p_grade,p_topic) $$;
+create function public.submit_task(p_task uuid,p_answers jsonb) returns jsonb language sql security invoker set search_path='' as $$ select english_private.submit_task(p_task,p_answers) $$;
+create function public.learning_history() returns jsonb language sql stable security invoker set search_path='' as $$ select english_private.learning_history() $$;
+create function public.admin_report(p_day date default null) returns jsonb language sql security invoker set search_path='' as $$ select english_private.admin_report(p_day) $$;
+revoke execute on function public.is_admin(),public.start_task(int,text),public.submit_task(uuid,jsonb),public.learning_history(),public.admin_report(date) from public,anon;
+grant execute on function public.is_admin(),public.start_task(int,text),public.submit_task(uuid,jsonb),public.learning_history(),public.admin_report(date) to authenticated;
