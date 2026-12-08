@@ -22,12 +22,16 @@ const rpc=(name,data={})=>api('/rest/v1/rpc/'+name,'POST',data);
 async function run(fn){if(busy)return;busy=true;try{await fn()}catch(e){message(e)}finally{busy=false}}
 function authPage(signup=false){
  nav.innerHTML='';
- app.innerHTML='<section class="hero"><p class="pill" style="color:#175b4a">LỚP 1 – LỚP 12</p><h1>Mỗi ngày giỏi hơn một chút.</h1><p class="muted">Học theo lớp của em, luyện thêm bất kỳ khối nào và theo dõi kết quả qua từng ngày.</p></section><form class="card auth" id="auth"><h2>'+(signup?'Tạo tài khoản':'Chào mừng trở lại!')+'</h2><p class="muted">'+(signup?'Dùng email của em hoặc email được người giám hộ đồng ý sử dụng.':'Đăng nhập để học tiếp.')+'</p><div id="error"></div><label for="email">Email</label><input id="email" type="email" required autocomplete="email"><label for="password">Mật khẩu</label><input id="password" type="password" required minlength="8" autocomplete="'+(signup?'new-password':'current-password')+'"><button class="wide" type="submit">'+(signup?'Đăng ký':'Đăng nhập')+'</button><button type="button" class="link wide" id="switch">'+(signup?'Đã có tài khoản? Đăng nhập':'Chưa có tài khoản? Đăng ký')+'</button></form>';
+ app.innerHTML='<section class="hero"><p class="pill" style="color:#175b4a">LỚP 1 – LỚP 12</p><h1>Mỗi ngày giỏi hơn một chút.</h1><p class="muted">Học theo lớp của em, luyện thêm bất kỳ khối nào và theo dõi kết quả qua từng ngày.</p></section><form class="card auth" id="auth"><h2>'+(signup?'Tạo tài khoản':'Chào mừng trở lại!')+'</h2><p class="muted">'+(signup?'Chọn tên đăng nhập từ 3–24 ký tự, không dấu. Không cần địa chỉ email cá nhân. Hãy ghi nhớ mật khẩu vì không có email khôi phục.':'Đăng nhập để học tiếp.')+'</p><div id="error"></div><label for="username">Tên đăng nhập</label><input id="username" type="text" required maxlength="'+(signup?'24':'254')+'" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ví dụ: minh123"><label for="password">Mật khẩu</label><input id="password" type="password" required minlength="8" autocomplete="'+(signup?'new-password':'current-password')+'">'+(signup?'<label for="confirmPassword">Nhập lại mật khẩu</label><input id="confirmPassword" type="password" required minlength="8" autocomplete="new-password">':'')+'<button class="wide" type="submit">'+(signup?'Đăng ký':'Đăng nhập')+'</button><button type="button" class="link wide" id="switch">'+(signup?'Đã có tài khoản? Đăng nhập':'Chưa có tài khoản? Đăng ký')+'</button></form>';
  document.querySelector('#switch').onclick=()=>authPage(!signup);
  document.querySelector('#auth').onsubmit=e=>{e.preventDefault();run(async()=>{
- const email=document.querySelector('#email').value.trim(),password=document.querySelector('#password').value;
+ const username=document.querySelector('#username').value.trim().toLowerCase(),password=document.querySelector('#password').value;
+ if(signup&& !/^[a-z0-9_]{3,24}$/.test(username))throw Error('Tên đăng nhập phải có 3–24 ký tự, chỉ gồm chữ không dấu, số và dấu gạch dưới.');
+ if(signup&&password!==document.querySelector('#confirmPassword').value)throw Error('Hai mật khẩu chưa giống nhau.');
+ if(!username.includes('@')&&!/^[a-z0-9_]{3,24}$/.test(username))throw Error('Tên đăng nhập không hợp lệ.');
+ const email=username.includes('@')?username:username+'@english-garden.example.com';
  const result=await api(signup?'/auth/v1/signup':'/auth/v1/token?grant_type=password','POST',{email,password},false);
- if(!result.access_token){authPage(false);message(Error('Đã gửi yêu cầu đăng ký. Kiểm tra email xác nhận rồi đăng nhập.'));return}
+ if(!result.access_token){message(Error('Chưa thể đăng nhập ngay. Quản trị viên cần hoàn tất cài đặt đăng ký không xác nhận email.'));return}
  save(result);await load();
  })};
 }
