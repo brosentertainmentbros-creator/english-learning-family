@@ -1,0 +1,92 @@
+'use strict';
+const app=document.querySelector('#app'),nav=document.querySelector('#nav');
+const cfg=window.ENGLISH_CONFIG||{};
+let session=null,profile=null,admin=false,task=null,answers={},position=0,history=[],busy=false;
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dateVN=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const dt=x=>x?new Date(x).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}):'—';
+const grades=Array.from({length:12},(_,i)=>i+1);
+const gradeOptions=g=>grades.map(n=>'<option value="'+n+'" '+(n===g?'selected':'')+'>Lớp '+n+'</option>').join('');
+const configured=()=>/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(cfg.url||'')&&!!cfg.key;
+function save(s){session=s;try{if(s)localStorage.setItem('eg-session',JSON.stringify(s));else localStorage.removeItem('eg-session')}catch{}}
+function message(e){let el=document.querySelector('#error');if(!el){el=document.createElement('p');el.id='error';app.prepend(el)}el.className='error';el.textContent=e.message||String(e)}
+async function api(path,method='GET',data,auth=true,retry=true){
+ const res=await fetch(cfg.url+path,{method,headers:{apikey:cfg.key,Authorization:'Bearer '+(auth&&session?session.access_token:cfg.key),'Content-Type':'application/json',Prefer:'return=representation'},body:data===undefined?undefined:JSON.stringify(data)});
+ if(res.status===401&&auth&&session?.refresh_token&&retry){await refresh();return api(path,method,data,auth,false)}
+ const raw=await res.text();let json;try{json=JSON.parse(raw)}catch{json=raw}
+ if(!res.ok)throw Error(json?.message||json?.msg||json?.error_description||'Yêu cầu không thành công ('+res.status+')');
+ return json;
+}
+async function refresh(){save(await api('/auth/v1/token?grant_type=refresh_token','POST',{refresh_token:session.refresh_token},false,false))}
+const rpc=(name,data={})=>api('/rest/v1/rpc/'+name,'POST',data);
+async function run(fn){if(busy)return;busy=true;try{await fn()}catch(e){message(e)}finally{busy=false}}
+function authPage(signup=false){
+ nav.innerHTML='';
+ app.innerHTML='<section class="hero"><p class="pill" style="color:#175b4a">LỚP 1 – LỚP 12</p><h1>Mỗi ngày giỏi hơn một chút.</h1><p class="muted">Học theo lớp của em, luyện thêm bất kỳ khối nào và theo dõi kết quả qua từng ngày.</p></section><form class="card auth" id="auth"><h2>'+(signup?'Tạo tài khoản':'Chào mừng trở lại!')+'</h2><p class="muted">'+(signup?'Dùng email của em hoặc email được người giám hộ đồng ý sử dụng.':'Đăng nhập để học tiếp.')+'</p><div id="error"></div><label for="email">Email</label><input id="email" type="email" required autocomplete="email"><label for="password">Mật khẩu</label><input id="password" type="password" required minlength="8" autocomplete="'+(signup?'new-password':'current-password')+'"><button class="wide" type="submit">'+(signup?'Đăng ký':'Đăng nhập')+'</button><button type="button" class="link wide" id="switch">'+(signup?'Đã có tài khoản? Đăng nhập':'Chưa có tài khoản? Đăng ký')+'</button></form>';
+ document.querySelector('#switch').onclick=()=>authPage(!signup);
+ document.querySelector('#auth').onsubmit=e=>{e.preventDefault();run(async()=>{
+ const email=document.querySelector('#email').value.trim(),password=document.querySelector('#password').value;
+ const result=await api(signup?'/auth/v1/signup':'/auth/v1/token?grant_type=password','POST',{email,password},false);
+ if(!result.access_token){authPage(false);message(Error('Đã gửi yêu cầu đăng ký. Kiểm tra email xác nhận rồi đăng nhập.'));return}
+ save(result);await load();
+ })};
+}
+async function load(){
+ const user=await api('/auth/v1/user');
+ admin=await rpc('is_admin');
+ if(admin){renderNav();await report();return}
+ profile=(await api('/rest/v1/profiles?id=eq.'+user.id+'&select=*'))[0];
+ if(!profile){setupProfile(user.id);return}
+ renderNav();await home();
+}
+function setupProfile(id){
+ renderNav();app.innerHTML='<form class="card auth" id="profile"><h2>Em học lớp mấy?</h2><p class="muted">Chọn lớp để nhận bài mỗi ngày. Em vẫn có thể học tất cả các lớp khác.</p><label for="nickname">Tên hoặc biệt danh</label><input id="nickname" required maxlength="40"><label for="grade">Lớp hiện tại</label><select id="grade">'+gradeOptions(1)+'</select><button class="wide">Bắt đầu học</button></form>';
+ document.querySelector('#profile').onsubmit=e=>{e.preventDefault();run(async()=>{await api('/rest/v1/profiles','POST',{id,nickname:document.querySelector('#nickname').value.trim(),grade:Number(document.querySelector('#grade').value)});await load()})};
+}
+function renderNav(){
+ nav.innerHTML=admin?'<button class="secondary" data-nav="report">Quản trị</button>':profile?'<button class="secondary" data-nav="home">Hôm nay</button><button class="secondary" data-nav="library">Thư viện</button><button class="secondary" data-nav="history">Lịch sử</button><button class="secondary" data-nav="settings">Hồ sơ</button>':'';
+ nav.innerHTML+='<button class="link" data-nav="logout">Đăng xuất</button>';
+}
+nav.onclick=e=>{let action=e.target.dataset.nav;if(!action)return;run(async()=>{if(action==='logout'){try{await api('/auth/v1/logout','POST')}finally{save(null);profile=null;admin=false;authPage()}}else if(action==='home')await home();else if(action==='library')library();else if(action==='history'){await getHistory();showHistory()}else if(action==='report')await report();else if(action==='settings')settings()})};
+async function getHistory(){history=await rpc('learning_history')}
+async function home(){
+ await getHistory();
+ const today=history.find(x=>x.day===dateVN()&&x.kind==='daily'),days=new Set(history.map(x=>x.day)).size;
+ app.innerHTML='<section class="hero"><p class="pill" style="color:#175b4a">LỚP '+profile.grade+' · '+dateVN()+'</p><h1>Chào '+esc(profile.nickname)+'!</h1><p class="muted">Sẵn sàng cho 10 câu hỏi hôm nay chưa? Bài luyện ưu tiên những kiến thức em đã từng trả lời sai.</p><button id="daily" class="secondary">'+(today?'Xem kết quả hôm nay':'Bắt đầu bài hôm nay')+'</button></section><div class="grid levels"><div class="card"><p class="muted">Bài hôm nay</p><div class="stat">'+(today?today.score+'/'+today.total:'10 câu')+'</div><span class="pill '+(today?'green':'orange')+'">'+(today?'Đã hoàn thành':'Chưa hoàn thành')+'</span></div><div class="card"><p class="muted">Tổng số bài đã nộp</p><div class="stat">'+history.length+'</div></div><div class="card"><p class="muted">Ngày có bài nộp</p><div class="stat">'+days+'</div></div></div><section class="levels"><h2>Học thêm mọi khối lớp</h2><p class="muted">Không bị giới hạn bởi lớp đã đăng ký.</p>'+gradeGrid()+'</section>';
+ document.querySelector('#daily').onclick=()=>run(()=>start());
+ bindGrades();
+}
+const gradeGrid=()=>[["Cấp 1",(grades.slice(0,5))],["Cấp 2",grades.slice(5,9)],["Cấp 3",grades.slice(9)]].map(([title,items])=>'<section class="levels"><h3>'+title+'</h3><div class="grid">'+items.map(g=>'<button class="grade secondary" data-grade="'+g+'"><span>Khám phá</span><b>Lớp '+g+'</b></button>').join('')+'</div></section>').join('');
+function bindGrades(){app.querySelectorAll('[data-grade]').forEach(b=>b.onclick=()=>run(()=>start(Number(b.dataset.grade))))}
+function library(){app.innerHTML='<h1>Thư viện tiếng Anh</h1><p class="muted">Luyện từ vựng, nghe và ngữ pháp theo lớp. Đây là kho nội dung khởi đầu, chưa phải toàn bộ chương trình.</p>'+gradeGrid();bindGrades()}
+function settings(){app.innerHTML='<form class="card auth" id="settings"><h2>Hồ sơ học tập</h2><label for="nickname">Biệt danh</label><input id="nickname" maxlength="40" required value="'+esc(profile.nickname)+'"><label for="grade">Lớp hiện tại</label><select id="grade">'+gradeOptions(profile.grade)+'</select><button class="wide">Lưu thay đổi</button></form>';document.querySelector('#settings').onsubmit=e=>{e.preventDefault();run(async()=>{const data={nickname:document.querySelector('#nickname').value.trim(),grade:Number(document.querySelector('#grade').value)};await api('/rest/v1/profiles?id=eq.'+profile.id,'PATCH',data);profile={...profile,...data};await home()})}}
+async function start(g){
+ task=await rpc('start_task',{p_grade:g??null});answers={};position=0;
+ if(task.completed){showResult(await rpc('submit_task',{p_task:task.id,p_answers:{}}));return}
+ quiz();
+}
+function quiz(){
+ const q=task.questions[position];app.innerHTML='<section class="quiz"><div class="row"><span class="pill">Lớp '+task.grade+' · '+esc(q.skill)+'</span><strong>Câu '+(position+1)+'/'+task.questions.length+'</strong></div><div class="bar"><span style="width:'+((position+1)/task.questions.length*100)+'%"></span></div><div class="card"><p class="muted">'+esc(q.topic)+'</p><h2>'+esc(q.prompt)+'</h2>'+(q.audio?'<button id="listen" class="secondary">🔊 Nghe tiếng Anh</button>':'')+q.options.map((x,i)=>'<button class="option '+(answers[q.id]===i?'selected':'')+'" data-option="'+i+'">'+String.fromCharCode(65+i)+'. '+esc(x)+'</button>').join('')+'<div class="row"><button id="prev" class="secondary" '+(position===0?'disabled':'')+'>Câu trước</button><button id="next" '+(answers[q.id]===undefined?'disabled':'')+'>'+(position===task.questions.length-1?'Nộp bài':'Tiếp tục')+'</button></div></div></section>';
+ if(q.audio)document.querySelector('#listen').onclick=()=>{if(!('speechSynthesis'in window)){message(Error('Trình duyệt không hỗ trợ đọc giọng nói.'));return}speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(q.audio);u.lang='en-US';u.rate=.85;speechSynthesis.speak(u)};
+ app.querySelectorAll('[data-option]').forEach(b=>b.onclick=()=>{answers[q.id]=Number(b.dataset.option);quiz()});
+ document.querySelector('#prev').onclick=()=>{position--;quiz()};
+ document.querySelector('#next').onclick=()=>{if(position<task.questions.length-1){position++;quiz()}else run(async()=>showResult(await rpc('submit_task',{p_task:task.id,p_answers:answers})))};
+}
+function showResult(r){
+ app.innerHTML='<div class="quiz"><section class="hero"><p>HOÀN THÀNH BÀI TẬP</p><h1>'+r.score+'/'+r.total+' câu đúng</h1><p class="muted">Hệ thống đã lưu kết quả. Cùng xem lại đáp án nhé!</p><button id="back" class="secondary">Về trang học</button></section><section class="levels"><h2>Giải thích đáp án</h2>'+r.review.map(q=>'<div class="card '+(q.answer===q.correct?'correct':'wrong')+'"><span class="pill '+(q.answer===q.correct?'green':'red')+'">'+(q.answer===q.correct?'Đúng':'Chưa đúng')+'</span><h3>'+esc(q.prompt)+'</h3><p>Em chọn: '+esc(q.options[q.answer])+'</p><p><b>Đáp án:</b> '+esc(q.options[q.correct])+'</p><p class="muted">'+esc(q.explanation)+'</p></div>').join('')+'</section></div>';
+ document.querySelector('#back').onclick=()=>run(home);
+}
+const historyTable=items=>items.length?'<div class="tablewrap"><table><thead><tr><th>Thời điểm nộp</th><th>Lớp</th><th>Loại bài</th><th>Điểm</th></tr></thead><tbody>'+items.map(x=>'<tr><td>'+esc(dt(x.submitted_at))+'</td><td>'+x.grade+'</td><td>'+(x.kind==='daily'?'Hằng ngày':'Luyện thêm')+'</td><td><b>'+x.score+'/'+x.total+'</b></td></tr>').join('')+'</tbody></table></div>':'<p class="muted">Chưa có bài nộp.</p>';
+function showHistory(){app.innerHTML='<h1>Lịch sử học tập</h1><div class="card">'+historyTable(history)+'</div>'}
+async function report(day=dateVN()){
+ const records=await rpc('admin_report',{p_day:day});
+ app.innerHTML='<section class="hero"><p class="pill" style="color:#175b4a">QUẢN TRỊ · DỮ LIỆU THẬT</p><h1>Tiến độ lớp học</h1><p class="muted">Theo dõi các em học và nộp bài theo từng ngày.</p></section><div class="grid levels">'+[['Học sinh',records.length],['Hoàn thành',records.filter(r=>r.status==='completed').length],['Đã mở bài',records.filter(r=>r.status==='started').length],['Chưa học',records.filter(r=>r.status==='not_started').length]].map(([l,n])=>'<div class="card"><p class="muted">'+l+'</p><div class="stat">'+n+'</div></div>').join('')+'</div><section class="card levels"><div class="grid"><div><label for="day">Ngày xem</label><input id="day" type="date" value="'+esc(day)+'" max="'+dateVN()+'"></div><div><label for="filter">Tìm học sinh</label><input id="filter" placeholder="Tên hoặc biệt danh"></div><div><label for="gradeFilter">Khối lớp</label><select id="gradeFilter"><option value="">Tất cả</option>'+gradeOptions(0)+'</select></div></div><div id="records" class="levels"></div></section>';
+ const draw=()=>{const q=document.querySelector('#filter').value.toLowerCase(),g=document.querySelector('#gradeFilter').value;document.querySelector('#records').innerHTML=records.filter(r=>r.nickname.toLowerCase().includes(q)&&(!g||r.grade===Number(g))).map(r=>'<details class="card"><summary>'+esc(r.nickname)+' · Lớp '+r.grade+' <span class="pill '+({completed:'green',started:'orange',not_started:'red'}[r.status])+'">'+({completed:'Hoàn thành',started:'Đã mở bài',not_started:'Chưa học'}[r.status])+'</span></summary><p class="muted">Bài đã nộp: '+r.completed_count+' · Điểm TB: '+(r.average===null?'—':r.average+'%')+' · Nộp gần nhất: '+esc(dt(r.last_submission))+'</p>'+historyTable(r.history)+'</details>').join('')||'<p class="muted">Không có học sinh phù hợp.</p>'};
+ document.querySelector('#day').onchange=e=>run(()=>report(e.target.value));document.querySelector('#filter').oninput=draw;document.querySelector('#gradeFilter').onchange=draw;draw();
+}
+(async()=>{
+ if(!configured()){app.innerHTML='<section class="hero"><h1>English Garden</h1><p>Học tiếng Anh từ lớp 1 đến lớp 12.</p></section><div class="card levels"><h2>Đang chờ kết nối cơ sở dữ liệu</h2><p>Quản trị viên cần cấu hình Supabase trước khi đăng ký và học tập. Không có dữ liệu giả.</p></div>';return}
+ try{session=JSON.parse(localStorage.getItem('eg-session')||'null')}catch{}
+ if(session)try{await load();return}catch(e){save(null)}
+ authPage();
+})();
