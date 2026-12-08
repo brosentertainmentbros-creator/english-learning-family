@@ -11,7 +11,7 @@ const configured=()=>/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(cfg.url||'')&&!
 function save(s){session=s;try{if(s)localStorage.setItem('eg-session',JSON.stringify(s));else localStorage.removeItem('eg-session')}catch{}}
 function message(e){let el=document.querySelector('#error');if(!el){el=document.createElement('p');el.id='error';app.prepend(el)}el.className='error';el.textContent=e.message||String(e)}
 async function api(path,method='GET',data,auth=true,retry=true){
- const res=await fetch(cfg.url+path,{method,headers:{apikey:cfg.key,Authorization:'Bearer '+(auth&&session?session.access_token:cfg.key),'Content-Type':'application/json',Prefer:'return=representation'},body:data===undefined?undefined:JSON.stringify(data)});
+ const res=await fetch(cfg.url+path,{method,headers:{apikey:cfg.key,...(auth&&session?{Authorization:'Bearer '+session.access_token}:{}),'Content-Type':'application/json',Prefer:'return=representation'},body:data===undefined?undefined:JSON.stringify(data)});
  if(res.status===401&&auth&&session?.refresh_token&&retry){await refresh();return api(path,method,data,auth,false)}
  const raw=await res.text();let json;try{json=JSON.parse(raw)}catch{json=raw}
  if(!res.ok)throw Error(json?.message||json?.msg||json?.error_description||'Yêu cầu không thành công ('+res.status+')');
